@@ -1,14 +1,18 @@
-
 import { Router } from "express";
 import {
   signup,
   login,
   googleLogin,
 } from "../services/authService";
+import {
+  signupLimiter,
+  loginLimiter,
+  googleLoginLimiter,
+} from "../middleware/rateLimiters";
 
 const router = Router();
 
-router.post("/signup", async (req, res) => {
+router.post("/signup", signupLimiter, async (req, res) => {
   try {
     const { name, email, password } = req.body ?? {};
 
@@ -68,7 +72,7 @@ router.post("/signup", async (req, res) => {
   }
 });
 
-router.post("/login", async (req, res) => {
+router.post("/login", loginLimiter, async (req, res) => {
   try {
     const { email, password } = req.body ?? {};
 
@@ -93,14 +97,25 @@ router.post("/login", async (req, res) => {
   } catch (error) {
     console.error("Login error:", error);
 
-    return res.status(401).json({
+    if (
+      error instanceof Error &&
+      error.message === "Invalid email or password"
+    ) {
+      return res.status(401).json({
+        success: false,
+        error: error.message,
+      });
+    }
+
+    // Database or configuration failures are not a wrong password.
+    return res.status(500).json({
       success: false,
-      error: "Invalid email or password",
+      error: "Login is unavailable right now. Check the server logs.",
     });
   }
 });
 
-router.post("/google", async (req, res) => {
+router.post("/google", googleLoginLimiter, async (req, res) => {
   try {
     const { credential } = req.body ?? {};
 

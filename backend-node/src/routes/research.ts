@@ -9,7 +9,32 @@ import {
   AuthRequest,
 } from "../middleware/authMiddleware";
 
+import {
+  standardResearchLimiter,
+  deepResearchLimiter,
+  pdfUploadLimiter,
+  pdfChatLimiter,
+  conversationLimiter,
+} from "../middleware/rateLimiters";
+
 const router = Router();
+
+// Axios errors carry request headers, including the internal secret.
+function logError(label: string, error: unknown) {
+  if (axios.isAxiosError(error)) {
+    console.error(
+      label,
+      error.code,
+      error.response?.status,
+      error.response?.data
+    );
+  } else {
+    console.error(
+      label,
+      error instanceof Error ? error.message : "unknown error"
+    );
+  }
+}
 
 const PYTHON_URL =
   process.env.PYTHON_URL || "http://127.0.0.1:8000";
@@ -44,6 +69,7 @@ const pdfUpload = multer({
 router.post(
   "/",
   authenticate,
+  standardResearchLimiter,
   async (req: AuthRequest, res: Response) => {
     const query =
       typeof req.body?.query === "string"
@@ -69,7 +95,7 @@ router.post(
 
       return res.status(200).json(response.data);
     } catch (error: unknown) {
-      console.error("Standard Research error:", error);
+      logError("Standard Research error", error);
 
       return res.status(502).json({
         success: false,
@@ -83,6 +109,7 @@ router.post(
 router.post(
   "/documents",
   authenticate,
+  pdfUploadLimiter,
   pdfUpload.single("file"),
   async (req: AuthRequest, res: Response) => {
     if (!req.user) {
@@ -128,7 +155,19 @@ router.post(
         ...response.data,
       });
     } catch (error: unknown) {
-      console.error("PDF upload error:", error);
+      logError("PDF upload error", error);
+
+      if (axios.isAxiosError(error)) {
+        const detail = error.response?.data?.detail;
+        const status = error.response?.status;
+
+        if (typeof detail === "string" && status && status !== 403) {
+          return res.status(status).json({
+            success: false,
+            error: detail,
+          });
+        }
+      }
 
       return res.status(502).json({
         success: false,
@@ -143,6 +182,7 @@ router.post(
 router.post(
   "/conversations",
   authenticate,
+  conversationLimiter,
   async (req: AuthRequest, res: Response) => {
     if (!req.user) {
       return res.status(401).json({
@@ -178,7 +218,7 @@ router.post(
         ...response.data,
       });
     } catch (error: unknown) {
-      console.error("Conversation creation error:", error);
+      logError("Conversation creation error", error);
 
       return res.status(502).json({
         success: false,
@@ -192,6 +232,7 @@ router.post(
 router.post(
   "/chat",
   authenticate,
+  pdfChatLimiter,
   async (req: AuthRequest, res: Response) => {
     if (!req.user) {
       return res.status(401).json({
@@ -201,6 +242,7 @@ router.post(
     }
 
     const conversationId = Number(req.body?.conversation_id);
+
     const query =
       typeof req.body?.query === "string"
         ? req.body.query.trim()
@@ -243,7 +285,7 @@ router.post(
 
       return res.status(200).json(response.data);
     } catch (error: unknown) {
-      console.error("Document chat error:", error);
+      logError("Document chat error", error);
 
       return res.status(502).json({
         success: false,
@@ -273,7 +315,7 @@ router.get(
         python: response.data,
       });
     } catch (error: unknown) {
-      console.error("Research health check failed:", error);
+      logError("Research health check failed", error);
 
       return res.status(502).json({
         success: false,
@@ -287,6 +329,7 @@ router.get(
 router.post(
   "/advanced",
   authenticate,
+  deepResearchLimiter,
   async (req: AuthRequest, res: Response) => {
     if (!req.user) {
       return res.status(401).json({
@@ -301,6 +344,7 @@ router.post(
         : "";
 
     const rawDocumentId = req.body?.document_id;
+
     const documentId =
       rawDocumentId === undefined || rawDocumentId === null
         ? undefined
@@ -344,7 +388,7 @@ router.post(
 
       return res.status(200).json(response.data);
     } catch (error: unknown) {
-      console.error("Deep Research error:", error);
+      logError("Deep Research error", error);
 
       return res.status(502).json({
         success: false,
