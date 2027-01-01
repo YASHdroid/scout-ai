@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import SignalField from "./SignalField";
 
+import { API_BASE } from "../lib/api";
+
 type AuthPageProps = {
   mode: "login" | "signup";
 };
@@ -104,13 +106,8 @@ export default function AuthPage({ mode }: AuthPageProps) {
     setLoading(true);
 
     try {
-      const baseURL = (
-        process.env.NEXT_PUBLIC_API_URL ||
-        "http://localhost:3000/api"
-      ).replace(/\/+$/, "");
-
       const response = await fetch(
-        `${baseURL}/auth/${isSignup ? "signup" : "login"}`,
+        `${API_BASE}/auth/${isSignup ? "signup" : "login"}`,
         {
           method: "POST",
           headers: {
@@ -192,12 +189,7 @@ export default function AuthPage({ mode }: AuthPageProps) {
     setStatus("");
 
     try {
-      const baseURL = (
-        process.env.NEXT_PUBLIC_API_URL ||
-        "http://localhost:3000/api"
-      ).replace(/\/+$/, "");
-
-      const response = await fetch(`${baseURL}/auth/google`, {
+      const response = await fetch(`${API_BASE}/auth/google`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

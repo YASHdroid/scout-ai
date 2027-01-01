@@ -1,13 +1,15 @@
-
 import json
 import logging
 import re
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from app.services.llm import chat_completion
 from app.services.search import tavily
+
+from app.services.papers import arxiv_id, read_paper
 
 logger = logging.getLogger(__name__)
 
@@ -277,6 +279,16 @@ def extract_original_sources(
         if normalized and normalized not in web_urls:
             web_urls.append(normalized)
 
+    # Check claims about arXiv papers against the PDF, not the abstract page.
+    for url in list(web_urls):
+        paper_id = arxiv_id(url)
+        if paper_id:
+            try:
+                extracted[url] = read_paper(paper_id)
+                web_urls.remove(url)
+            except Exception:
+                logger.warning("Could not read %s", url, exc_info=True)
+
     for start in range(0, len(web_urls), 20):
         batch = web_urls[start:start + 20]
 
@@ -323,10 +335,21 @@ def extract_original_sources(
     return extracted, failed_sources
 
 
+def normalize_quote(text: str) -> str:
+    """Ignore PDF and typography differences when matching a quotation."""
+    text = unicodedata.normalize("NFKC", text).replace("\u00ad", "")
+    text = text.translate(str.maketrans({
+        "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+        "\u2010": "-", "\u2011": "-", "\u2013": "-", "\u2014": "-",
+    }))
+    text = re.sub(r"(?<=\w)-\s+(?=[a-z])", "", text)  # words split across lines
+    return re.sub(r"\s+", " ", text).strip().lower().rstrip(".")
+
+
 def relevant_passages(
     content: str,
     claim: str,
-    max_chars: int = 900,
+    max_chars: int = 2400,
 ) -> str:
     """
     Select potentially relevant sentences from source text.
@@ -730,22 +753,11 @@ def verify_research_report(
                 source = allowed_sources[reference]
                 full_content = source["full_content"]
 
-                normalized_excerpt = re.sub(
-                    r"\s+",
-                    " ",
-                    excerpt,
-                ).strip()
-
-                normalized_content = re.sub(
-                    r"\s+",
-                    " ",
-                    full_content,
-                ).strip()
-
                 # Validate the excerpt against the original source content.
+                normalized_excerpt = normalize_quote(excerpt)
                 if (
                     not normalized_excerpt
-                    or normalized_excerpt not in normalized_content
+                    or normalized_excerpt not in normalize_quote(full_content)
                 ):
                     excerpt = ""
 
@@ -787,6 +799,11 @@ def verify_research_report(
 
             if verdict == "supported" and not has_supporting_excerpt:
                 verdict = "insufficient_evidence"
+                # Do not leave reasoning that says the opposite of the verdict.
+                result["reasoning"] = (
+                    "The checker judged this supported but could not quote "
+                    "a matching passage, so it is left unconfirmed."
+                )
 
             result["verdict"] = verdict
             result["source_assessments"] = validated_assessments
@@ -913,8 +930,8 @@ def verify_research_report(
             "Structured claims in key_findings, comparisons, contradictions, "
             "and candidate_research_gaps were assessed against preserved "
             "passages from cited PDFs and content retrieved from cited "
-            "webpages. The research_overview text is passed through unchanged "
-            "and is not independently verified by this function. PDF checks "
+            "webpages. The summary is built only from supported findings. "
+            "Research gaps are always marked unconfirmed. PDF checks "
             "validate quoted evidence against the supplied extracted chunk, "
             "not the entire PDF. Web checks validate evidence against retrieved "
             "page content, which may be incomplete. URL/reference and quotation "

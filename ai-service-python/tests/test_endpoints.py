@@ -6,7 +6,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import research as research_api
-from app.services.llm import ToolCallGenerationError
 
 HEADERS = {"x-internal-secret": "test-secret"}
 
@@ -18,9 +17,10 @@ def client():
     return TestClient(app, raise_server_exceptions=False)
 
 
-def test_standard_research_still_returns_answer_and_sources(client, monkeypatch):
+def test_standard_research_returns_answer_and_sources(client, monkeypatch):
     monkeypatch.setattr(
-        research_api, "run_chat", MagicMock(return_value=("answer", [{"url": "u"}]))
+        research_api, "run_standard_research",
+        MagicMock(return_value=("answer", [{"url": "u"}])),
     )
     r = client.post("/research", json={"query": "what is rag"}, headers=HEADERS)
 
@@ -29,19 +29,9 @@ def test_standard_research_still_returns_answer_and_sources(client, monkeypatch)
     assert r.json()["sources"] == [{"url": "u"}]
 
 
-def test_standard_research_returns_controlled_502_on_tool_failure(client, monkeypatch):
-    monkeypatch.setattr(
-        research_api, "run_chat", MagicMock(side_effect=ToolCallGenerationError("x"))
-    )
-    r = client.post("/research", json={"query": "what is rag"}, headers=HEADERS)
-
-    assert r.status_code == 502
-    assert "valid search request" in r.json()["detail"]
-
-
 def test_advanced_research_is_unaffected_by_tool_calling(client, monkeypatch, tmp_path):
     (tmp_path / "research_synthesis.json").write_text(json.dumps({"s": 1}))
-    (tmp_path / "research_verification.json").write_text(json.dumps({"v": 1}))
+    (tmp_path / "research_verification.json").write_text(json.dumps({"key_findings": [{"finding": "a", "verification": {"verdict": "supported"}}, {"finding": "b", "verification": {"verdict": "unsupported"}}]}))
     monkeypatch.setattr(
         research_api,
         "run_advanced_research",
@@ -54,7 +44,7 @@ def test_advanced_research_is_unaffected_by_tool_calling(client, monkeypatch, tm
     )
 
     assert r.status_code == 200
-    assert r.json()["report"] == {"s": 1}
+    assert [f["finding"] for f in r.json()["report"]["key_findings"]] == ["a"]
 
 
 def test_advanced_pipeline_does_not_use_tool_calling():

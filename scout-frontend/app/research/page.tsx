@@ -31,6 +31,8 @@ import {
   LogOut,
 UserRound,
 } from "lucide-react";
+import { API_BASE } from "../../lib/api";
+import { exportPdf } from "../../lib/exportPdf";
 
 type ResearchMode = "standard" | "deep";
 
@@ -85,11 +87,6 @@ function getUserHistoryKey(): string | null {
     return null;
   }
 }
-const API_BASE = (
-  process.env.NEXT_PUBLIC_API_URL ||
-  "http://localhost:3001/api"
-).replace(/\/+$/, "");
-
 function createId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -168,6 +165,17 @@ function formatDeepResearchResult(
     "",
   ];
 
+  const refs: string[] = [];
+  const titles = getRecord(report.source_titles) ?? {};
+  const cite = (value: unknown) =>
+    toStringArray(value)
+      .map((url) => {
+        if (!refs.includes(url)) refs.push(url);
+        const n = refs.indexOf(url) + 1;
+        return /^https?:/.test(url) ? `[\\[${n}\\]](<${url}>)` : `\\[${n}\\]`;
+      })
+      .join(" ");
+
   // Verification overview
   const summary = getRecord(report.verification_summary);
 
@@ -215,6 +223,8 @@ function formatDeepResearchResult(
         `### ${index + 1}. ${toText(finding.finding) || "Finding"}`,
         ""
       );
+
+      lines.push(`Sources: ${cite(finding.source_urls) || "none"}`, "");
 
       if (finding.confidence) {
         lines.push(`**Confidence:** ${String(finding.confidence)}`, "");
@@ -264,11 +274,6 @@ function formatDeepResearchResult(
         lines.push("");
       }
 
-      const links = toSourceLinks(finding.source_urls);
-
-      if (links) {
-        lines.push("**Sources**", "", links, "");
-      }
 
       const checks = toStringArray(
         verification?.additional_checks
@@ -298,7 +303,7 @@ function formatDeepResearchResult(
       lines.push(
         `### ${toText(comparison.dimension) || "Comparison"}`,
         "",
-        toText(comparison.observation),
+        `${toText(comparison.observation)} ${cite(comparison.source_urls)}`,
         ""
       );
 
@@ -315,11 +320,6 @@ function formatDeepResearchResult(
         lines.push(toText(verification.reasoning), "");
       }
 
-      const links = toSourceLinks(comparison.source_urls);
-
-      if (links) {
-        lines.push("**Sources**", "", links, "");
-      }
 
       const checks = toStringArray(
         verification?.additional_checks
@@ -416,6 +416,25 @@ function formatDeepResearchResult(
       toText(report.verification_scope_note),
       ""
     );
+  }
+
+  // Register URLs cited only by contradictions or gaps.
+  [report.contradictions, report.candidate_research_gaps].forEach((section) => {
+    if (Array.isArray(section)) {
+      section.forEach((item) => cite(getRecord(item)?.source_urls));
+    }
+  });
+
+  if (refs.length > 0) {
+    lines.push("## References", "");
+    refs.forEach((url, index) => {
+      const title = String(titles[url] || url).replace(/[\[\]]/g, "");
+      lines.push(
+        /^https?:/.test(url)
+          ? `- \\[${index + 1}\\] [${title}](<${url}>)`
+          : `- \\[${index + 1}\\] ${title || "Uploaded PDF"}`
+      );
+    });
   }
 
   return lines.join("\n").trim();
@@ -709,20 +728,6 @@ export default function ResearchPage() {
       console.error("Could not save Scout history:", error);
     }
   }, [conversations, historyReady]);
-  // Save conversation history in this browser.
-  useEffect(() => {
-    if (!historyReady) return;
-
-    try {
-      window.localStorage.setItem(
-        HISTORY_KEY,
-        JSON.stringify(conversations)
-      );
-    } catch (error) {
-      console.error("Could not save Scout history:", error);
-    }
-  }, [conversations, historyReady]);
-
   // Close the history options menu when clicking elsewhere.
   useEffect(() => {
     if (!openHistoryMenuId) return;
@@ -1696,6 +1701,23 @@ let researchDocumentId: number | undefined =
                           </div>
                         ) : message.role === "assistant" ? (
                           <div className="break-words text-sm leading-7 text-white/80">
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                const report =
+                                  event.currentTarget.nextElementSibling;
+                                if (report instanceof HTMLElement) {
+                                  exportPdf(
+                                    activeConversation?.title || "Scout report",
+                                    report
+                                  );
+                                }
+                              }}
+                              className="mb-2 rounded-lg border border-white/10 px-3 py-1 text-xs text-cyan-200 hover:bg-white/5"
+                            >
+                              Download PDF
+                            </button>
+                            <div>
                             <ReactMarkdown
                               remarkPlugins={[remarkGfm]}
                               components={{
@@ -1820,6 +1842,7 @@ let researchDocumentId: number | undefined =
                                 getAnswer(message.content)
                               )}
                             </ReactMarkdown>
+                            </div>
                           </div>
                         ) : (
                           <div className="whitespace-pre-wrap break-words">

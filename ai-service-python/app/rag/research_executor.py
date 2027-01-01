@@ -1,19 +1,22 @@
 
 import logging
 
-from app.services.search import web_search
+from app.services import papers
+from app.services.search import quality, web_search
 
 logger = logging.getLogger(__name__)
 
 
 def execute_research_plan(
     plan: dict,
-    max_results_per_query: int = 3
+    max_results_per_query: int = 5
 ) -> dict:
 
     sources_by_url = {}
     executed_queries = []
     failed_queries = []
+
+    ranked_lists = []
 
     search_groups = [
         (
@@ -41,10 +44,13 @@ def execute_research_plan(
             try:
                 results = web_search(
                     query=query.strip(),
-                    max_results=max_results_per_query
+                    max_results=max_results_per_query,
+                    academic=search_type == "paper_discovery",
                 )
 
                 executed_queries.append(query)
+
+                ranked_lists.append([])
 
                 for result in results:
                     title = result.get("title") or "Untitled source"
@@ -65,6 +71,7 @@ def execute_research_plan(
                             "found_via": []
                         }
 
+                    ranked_lists[-1].append(key)
                     sources_by_url[key]["found_via"].append({
                         "search_type": search_type,
                         "query": query
@@ -81,7 +88,35 @@ def execute_research_plan(
                     "search_type": search_type
                 })
 
-    sources = list(sources_by_url.values())
+    # Take one result per query in turn, so later (paper) queries are not
+    # cut off by the source limit. Academic domains go first in each turn.
+    ordered = []
+    for rank in range(max((len(r) for r in ranked_lists), default=0)):
+        turn = [r[rank] for r in ranked_lists if rank < len(r)]
+        turn.sort(key=lambda k: -quality(sources_by_url[k]["url"]))
+        ordered.extend(k for k in turn if k not in ordered)
+
+    sources = [sources_by_url[key] for key in ordered]
+
+    # Papers read in full from arXiv go first, ahead of web results.
+    question = plan.get("research_goal") or " ".join(plan.get("sub_questions", []))
+    found = []
+    if question:
+        for paper in papers.search_papers(papers.paper_queries(question)):
+            found.append({
+                "title": paper["title"],
+                "url": paper["url"],
+                "content": papers.relevant_passages(question, paper["content"]),
+                "found_via": [{"search_type": "paper_discovery", "query": question}],
+            })
+
+    seen = {papers.arxiv_id(paper["url"]) for paper in found}
+    for source in sources:
+        paper_id = papers.arxiv_id(source["url"])
+        if paper_id is None or paper_id not in seen:
+            found.append(source)
+            seen.add(paper_id)
+    sources = found
 
     return {
         "research_goal": plan.get("research_goal", ""),

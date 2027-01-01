@@ -8,7 +8,7 @@ router = APIRouter()
 
 
 @router.post("/documents")
-async def upload_document(
+def upload_document(
     user_id: int = Form(...),
     file: UploadFile = File(...),
     _: None = Depends(verify_internal_service),

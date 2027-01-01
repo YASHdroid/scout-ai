@@ -1,12 +1,15 @@
 
 import json
 import logging
+import os
 import time
 
 from app.services.llm import chat_completion
 
 
 logger = logging.getLogger(__name__)
+
+SOURCE_CHARS = int(os.getenv("SOURCE_CHARS", "2500"))
 
 
 ANALYZER_PROMPT = """
@@ -209,7 +212,7 @@ def _clean_analysis(analysis, original):
         raise ValueError("A source analysis is not a JSON object.")
 
     original_content = original.get("content") or ""
-    content_for_validation = original_content[:800]
+    content_for_validation = original_content[:SOURCE_CHARS]
 
     source_type = (
         original.get("source_type")
@@ -339,7 +342,7 @@ def analyze_research_sources(
                     or source.get("type")
                     or "web"
                 ),
-                "content": (source.get("content") or "")[:800],
+                "content": (source.get("content") or "")[:SOURCE_CHARS],
                 "document_id": source.get("document_id"),
                 "chunk_id": source.get("chunk_id"),
                 "chunk_index": source.get("chunk_index"),

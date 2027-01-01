@@ -27,6 +27,7 @@ if not GROQ_API_KEY:
 client = OpenAI(
     api_key=GROQ_API_KEY,
     base_url="https://api.groq.com/openai/v1",
+    max_retries=5,  # waits out short rate limits
 )
 
 

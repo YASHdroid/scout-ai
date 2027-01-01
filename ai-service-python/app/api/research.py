@@ -9,9 +9,8 @@ from pydantic import BaseModel, Field
 from app.core.database import get_connection
 from app.core.internal_auth import verify_internal_service
 from app.models.schemas import ResearchRequest
-from app.rag.pipeline import run_chat
+from app.rag.standard_research import run_standard_research
 from app.rag.advanced_research import run_advanced_research
-from app.services.llm import ToolCallGenerationError
 
 
 logger = logging.getLogger(__name__)
@@ -44,6 +43,43 @@ def verify_document_owner(document_id: int, user_id: int) -> bool:
         conn.close()
 
 
+def _verified_overview(findings: list) -> str:
+    """Build the summary from checked text only, so it adds no new claims."""
+    lines = []
+    for item in findings:
+        check = item.get("verification") or {}
+        if check.get("verdict") == "supported":
+            lines.append(f"- {item.get('finding', '')}")
+        elif check.get("verdict") == "partially_supported":
+            lines += [f"- {a} (from a partly supported finding)"
+                      for a in check.get("supported_aspects") or []]
+
+    if not lines:
+        return "No finding could be verified against its sources. Treat this report as unconfirmed."
+    return "What the retrieved sources support:\n\n" + "\n".join(lines)
+
+
+def _publishable(report: dict, run_directory: Path) -> dict:
+    """Drop rejected claims and attach source titles for references."""
+    for section in ("key_findings", "comparisons"):
+        report[section] = [
+            item for item in report.get(section, [])
+            if (item.get("verification") or {}).get("verdict")
+            not in {"unsupported", "contradicted"}
+        ]
+
+    report["research_overview"] = _verified_overview(report.get("key_findings", []))
+
+    analysis = run_directory / "research_analysis.json"
+    if analysis.exists():
+        data = json.loads(analysis.read_text(encoding="utf-8"))
+        report["source_titles"] = {
+            item["url"]: item.get("title", "")
+            for item in data.get("source_analyses", []) if item.get("url")
+        }
+    return report
+
+
 @router.post("/research")
 def standard_research(
     request: ResearchRequest,
@@ -58,11 +94,7 @@ def standard_research(
         )
 
     try:
-        answer, sources = run_chat(
-            query=query,
-            document_id=None,
-            history=[],
-        )
+        answer, sources = run_standard_research(query)
 
         return {
             "success": True,
@@ -72,15 +104,6 @@ def standard_research(
             "sources": sources,
         }
 
-    except ToolCallGenerationError as error:
-        logger.warning("Standard Research aborted: %s", error)
-        raise HTTPException(
-            status_code=502,
-            detail=(
-                "The AI model failed to produce a valid search request. "
-                "Please try again."
-            ),
-        ) from None
     except Exception as error:
         logger.exception("Standard Research failed.")
         raise HTTPException(
@@ -164,7 +187,7 @@ def advanced_research(
                 ),
                 "verification": result.get("verification_summary", {}),
             },
-            "report": synthesis_report,
+            "report": _publishable(verified_report, run_directory),
             "verification": verified_report,
         }
 
