@@ -1,11 +1,13 @@
+import os
 from functools import lru_cache
-
-from fastembed.rerank.cross_encoder import TextCrossEncoder
 
 
 @lru_cache(maxsize=1)
 def get_reranker_model():
     """Load the reranker only when it is first needed."""
+    
+    from fastembed.rerank.cross_encoder import TextCrossEncoder
+
     return TextCrossEncoder(
         model_name="Xenova/ms-marco-MiniLM-L-6-v2"
     )
@@ -18,6 +20,10 @@ def rerank_chunks(
 ):
     if not chunks:
         return []
+
+    # For small instances: keep the vector-similarity order from retrieval.
+    if os.getenv("DISABLE_RERANKER") == "1":
+        return sorted(chunks, key=lambda c: c.get("similarity", 0), reverse=True)[:top_k]
 
     documents = [chunk["content"] for chunk in chunks]
 
